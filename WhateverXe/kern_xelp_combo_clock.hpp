@@ -7,7 +7,8 @@
 namespace XELPComboClock {
 // Hardware inventory, independent of connector wiring or native port mode.
 // TGL/ADL-P/N allocate only DPLL0/1: PLL2 is not a third Combo resource.
-// ADL-S preserves the existing three-slot donor backend and fourth live peer.
+// ADL-S owns PHY A..D bindings; physical PHY E remains a live firmware peer.
+// PHY D reuses the qualified donor PHY C clock body through operand translation.
 enum class Layout {ADLS,TGL,Display13};
 inline uint32_t donorPC(uintptr_t image,uintptr_t caller) {
     return image && caller>=image && caller-image<0x6DE58 ? uint32_t(caller-image):UINT32_MAX;
@@ -29,7 +30,7 @@ struct ClockSnapshot {
     uint32_t mux[2] {},enable[4] {};
     Layout layout=Layout::ADLS;
     unsigned pllCount() const {return layout==Layout::ADLS?4:2;}
-    unsigned slots() const {return layout==Layout::ADLS?3:2;}
+    unsigned slots() const {return layout==Layout::ADLS?4:2;}
     bool valid() const {
         for(auto v:mux)if(v==UINT32_MAX)return false;
         for(auto v:enable)if(v==UINT32_MAX)return false;
@@ -60,11 +61,11 @@ struct ClockAllocation {
     }
     // PLL+1, including an incomplete enable whose output is still gated.
     // The runtime serializes this state; startup clears only unowned bindings.
-    uint8_t binding[3] {};
+    uint8_t binding[4] {};
     // Explicit owner of a firmware link outside the donor clock transaction
     // (DSI may keep using its PLL with the DDI mux gated). Native enable/off
     // and sharing must not reprogram this owner or treat it as a DP clock.
-    uintptr_t external[3] {};
+    uintptr_t external[4] {};
     bool reset() {
         for(auto owner:external)if(owner)return false;
         for(auto &slot:binding)slot=0;
@@ -75,19 +76,19 @@ struct ClockAllocation {
            s.selected(Port(phy))!=pll || (s.enable[pll]&0xCC000000U)!=0xCC000000U)return false;
         if(external[phy])return external[phy]==owner && binding[phy]==pll+1;
         if(binding[phy] || (s.peers(Port(phy))&(1U<<pll)))return false;
-        for(unsigned p=0;p<3;++p)if(p!=phy && binding[p]==pll+1)return false;
+        for(unsigned p=0;p<4;++p)if(p!=phy && binding[p]==pll+1)return false;
         external[phy]=owner;binding[phy]=static_cast<uint8_t>(pll+1);return true;
     }
     // Caller must first stop/detach this link and drain its consumers under
     // the same serialized ownership scope. A closed DDI gate is insufficient.
     bool release(unsigned phy,uintptr_t owner) {
-        if(phy>=3 || !owner || external[phy]!=owner)return false;
+        if(phy>=4 || !owner || external[phy]!=owner)return false;
         external[phy]=0;binding[phy]=0;return true;
     }
     template<class P> ClockChoice choose(const P &p,const ClockSnapshot &s,bool on) const {
         if(p.phy>=s.slots() || external[p.phy] || !s.valid())return {};
         auto peers=s.peers(p);
-        for(unsigned phy=0;phy<3;++phy)
+        for(unsigned phy=0;phy<4;++phy)
             if(phy!=p.phy && binding[phy])peers|=1U<<(binding[phy]-1);
         const auto previous=s.active(p)?s.selected(p):binding[p.phy]?binding[p.phy]-1:UINT32_MAX;
         if(previous!=UINT32_MAX && previous>=s.pllCount())return {};
@@ -96,8 +97,8 @@ struct ClockAllocation {
         // Do not commandeer an enabled but unaccounted-for firmware PLL.
         auto busy=peers;
         for(unsigned pll=0;pll<s.pllCount();++pll)if(s.enable[pll]&0xCC000000U)busy|=1U<<pll;
-        if(!(busy&(1U<<p.phy)))return {p.phy,true,false};
-        for(unsigned pll=0;pll<s.slots();++pll)if(!(busy&(1U<<pll)))return {pll,true,false};
+        if(p.phy<s.pllCount() && !(busy&(1U<<p.phy)))return {p.phy,true,false};
+        for(unsigned pll=0;pll<s.pllCount();++pll)if(!(busy&(1U<<pll)))return {pll,true,false};
         return {};
     }
 };
@@ -109,25 +110,53 @@ struct ClockTranslation {
     bool caller(uint32_t pc) const {
         return enabling?(pc>=0x6CE10 && pc<0x6DA26):(pc>=0x6DAE6 && pc<0x6DE58);
     }
+    // DDI5 remains physical PHY D in every object. Its qualified donor path
+    // indexes the third (PHY C) clock slot; only that path's operands change.
+    uint32_t nativePhy() const {return phy==3?2:phy;}
+    bool extendedMux(uint32_t pc) const {
+        return phy==3 && (enabling?(pc==0x6D210 || pc==0x6D77E):
+            (pc==0x6DCA8 || pc==0x6DD00));
+    }
+    uint32_t readValue(uint32_t value,uint32_t pc) const {
+        if(phy!=3 || pc!=(enabling?0x6D210U:0x6DCA8U))return value;
+        // Project physical D's selector/off into the native C field. This is
+        // a software operand only; never publish it to either physical bank.
+        return (value&~(0x01000000U|0x30U))|((value&3U)<<4)|
+            ((value&0x10U)?0x01000000U:0U);
+    }
+    uint32_t physicalMux(uint32_t value,uint32_t current,uint32_t pc) const {
+        if(phy!=3 || pc!=(enabling?0x6D77EU:0x6DD00U))return value;
+        // Fresh physical readback owns all peer bits, including PHY E. The
+        // donor's virtual C selector overlaps E's fields and is never copied.
+        return (current&~0x13U)|((value>>4)&3U)|
+            ((value&0x01000000U)?0x10U:0U);
+    }
     unsigned long reg(unsigned long r,uint32_t pc) const {
         if(!caller(pc))return r;
+        if(r==0x164280 && extendedMux(pc))return 0x1642BC;
         PLL from,to;
-        if(!PLL::resolve(phy,from) || !PLL::resolve(pll,to))return r;
+        if(!PLL::resolve(nativePhy(),from) || !PLL::resolve(pll,to))return r;
         if(r==from.enable)return to.enable;
         if(r==from.cfg0)return to.cfg0;
         if(r==from.cfg1)return to.cfg1;
         return r;
     }
     uint32_t mux(uint32_t value,uint32_t pc) const {
-        if(!enabling || pc!=0x6D77E || phy>=3 || pll>=4)return value;
-        return (value&~(3U<<(2*phy)))|(pll<<(2*phy));
+        if(!enabling || pc!=0x6D77E || phy>=4 || pll>=4)return value;
+        const auto native=nativePhy();
+        return (value&~(3U<<(2*native)))|(pll<<(2*native));
     }
     template<class Read,class Write> void prepareMux(Read read,Write write,uint32_t value) const {
-        const auto old=read(0x164280);
+        // Input is the native mux operand after mux(). Prepare the physical
+        // bank while retaining its peers; the caller merges a fresh readback
+        // with physicalMux() again for the final native write.
+        const uint32_t bank=phy==3?0x1642BCU:0x164280U;
+        const auto old=read(bank);
+        const auto physical=physicalMux(value,old,0x6D77E);
         Port route(phy);
-        if((old^value)&(3U<<route.clockShift)) {
-            if(!(old&route.clockOff))write(0x164280,old|route.clockOff);
-            write(0x164280,value|route.clockOff);
+        if((old^physical)&(3U<<route.clockShift)) {
+            if(!(old&route.clockOff))write(bank,old|route.clockOff);
+            write(bank,physical|route.clockOff);
         }
     }
 };

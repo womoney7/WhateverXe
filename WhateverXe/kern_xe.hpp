@@ -126,9 +126,11 @@ private:
     bool tglGT2Detected {},tglGT2Ready {};
     XELP::GTResources tglGT2Resources;
     bool mobilePrimaryVCS2 {};
+    bool adlsMediaRequested {};
     bool adlsDisplaySelected {},adlsDisplayHooksReady {};
     bool adlsPortInitReady {},tglHPDHookReady {};
     bool adlsPLLTableReady {},adlsClockReady {},adlsPowerReady {},adlsPanelPWMReady {};
+    bool adlsHDMIDProbeReady {};
  XELP::PanelPWM adlsPanelPWM;
  mach_vm_address_t orgADLSLightUpEDP {},orgADLSPanelBacklight {};
  static bool adlsPanelPWMTarget(void *controller,void *&access,void *&power);
@@ -571,6 +573,7 @@ private:
 	uint16_t tglDeviceId {0}; // Physical PCI ID, not a DeviceProperties override.
 	mach_vm_address_t orgTGLEnableCombo {}, orgTGLEngineEnable {}, orgTGLEngineDisable {};
 	static void wrapTGLEnableCombo(void *port);
+    static void adlsEnableCombo(void *port);
 	static void wrapTGLEngineEnable(void *power);
 	static void wrapTGLEngineDisable(void *power);
 	static void tglObserveEngine(void *power, uint32_t event, bool done, void *caller);

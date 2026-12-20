@@ -102,9 +102,9 @@ struct DisplayContract {
   if(r.alt)required|=Alt12;
   return {required,installed};
  }
- static DisplayContract adls(Mask installed,bool dp,bool panel=false) {
+ static DisplayContract adls(Mask installed,bool dp,bool panel=false,bool hdmi=false) {
   return {PlatformADLS|(dp?Training12|Combo12|Fixed12:0)|
-   (panel?Combo12|PanelDepth|PanelTiming|PanelPWM|AUXParent|PowerGet|PowerPut:0),installed};
+   (panel?Combo12|PanelDepth|PanelTiming|PanelPWM|AUXParent|PowerGet|PowerPut:0)|(hdmi?GMBus:0),installed};
  }
  static constexpr Mask DP13=SST13|AUX13|Training12|Framing;
  static constexpr Mask Panel13=DP13|PanelPower|PanelTranscoder|PanelDepth|PanelTiming|PanelPWM;

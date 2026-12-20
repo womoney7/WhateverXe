@@ -35,6 +35,12 @@ struct DisplayDonorCapacity {
     static constexpr uint32_t comboSlots(Donor donor) {return donor==Donor::C004FC1A?3:0;}
 };
 struct ADLSComboBackend {
+    // PHY D uses the qualified donor's C clock body through a separate
+    // transaction-local mux/PLL translation. PHY E remains unimplemented.
+    static constexpr uint32_t hdmiDMask=1U<<5;
+    static constexpr uint32_t extendedMask(Donor donor) {
+        return donor==Donor::C004FC1A ? mask(donor)|hdmiDMask : 0;
+    }
     static constexpr uint32_t mask(Donor donor) {
         uint32_t mask=0;
         for(uint32_t i=0;i<ADLSComboResources::physicalCount;++i)

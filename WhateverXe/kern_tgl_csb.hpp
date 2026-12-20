@@ -215,13 +215,43 @@ Sample read(uint32_t index, IO &io) {
 	return sample;
 }
 
+// TGL HSDES#22011248461 / #22011327657: a visible tail does not
+// guarantee that the indexed event has been published coherently. The generic
+// sentinel retry above cannot catch a non-sentinel, unclassifiable snapshot.
+// Re-observe BEFORE poisoning or dispatching; never change event semantics or
+// retry a native handler after it has touched queue ownership. A stable invalid
+// event still reaches the original terminal rejection path.
+template<class IO>
+Sample readEvent(uint32_t index, IO &io) {
+ auto sample=read(index,io);
+ if(index>=Capacity || sample.raw==Sentinel || classify(sample.raw).kind!=Kind::Invalid)
+  return sample;
+ const auto initialSource=sample.source;
+ const uint64_t start=io.nowNs();
+ for(unsigned retry=0;retry<10 && io.nowNs()-start<10000;++retry) {
+  io.delayUs(1);++sample.retries;
+  io.readFence();
+  const auto raw=io.readEntry(index);
+  if(raw!=Sentinel) {
+   sample.raw=raw;sample.source=Source::RetriedHWSP;
+   if(classify(raw).kind!=Kind::Invalid)return sample;
+  } else if(initialSource==Source::MMIO) {
+   // Only revisit MMIO if the sentinel workaround already selected it.
+   // Do not replace an invalid real HWSP entry with an older MMIO event.
+   sample.raw=io.readMMIO64(mmioOffset(index));sample.source=Source::MMIO;
+   if(sample.raw!=Sentinel && classify(sample.raw).kind!=Kind::Invalid)return sample;
+  }
+ }
+ return sample;
+}
+
 // readTail returns a decoded index (low 4 bits for the MMIO pointer path).
 // readFence must order the tail load before the first entry load (x86 lfence).
 // accept consumes the immutable Sample, validates identity/queue ownership, and
 // then dispatches the native handler. False means terminal inconsistency: the
 // caller must take a justified native failure/reset path, never retry dispatch.
 // This helper neither translates an event nor chooses a native handler.
-template<class IO, class Consumer>
+template<bool ValidateEvents = false, class IO, class Consumer>
 Error drain(State &state, IO &io, Consumer &accept) {
 	if (state.error != Error::None)
 		return state.error;
@@ -233,7 +263,7 @@ Error drain(State &state, IO &io, Consumer &accept) {
 	io.readFence();
 	while (state.head != tail) {
 		const uint32_t next = state.head + 1 == Capacity ? 0 : state.head + 1;
-		const auto sample = read(next, io);
+		const auto sample = ValidateEvents ? readEvent(next, io) : read(next, io);
 		if (sample.raw == Sentinel)
 			return state.error = Error::Unavailable;
 		// Poison BEFORE dispatch can submit more GPU work and cause slot reuse.

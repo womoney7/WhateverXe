@@ -35,6 +35,7 @@ template<class IO> uint32_t probeMode(IO &io,const ProbeBinding &b,uintptr_t man
         const bool hdmi=(c[1]==1 || (c[1]>=9 && c[1]<=12)) && c[2]==2 && !c[3] && c[4]==0x800 && (c[5]&0xB)==2;
         const bool dp=c[1]==(c[0]>=3?c[0]+6:c[0]+1) && c[2]==1 && !c[3] && c[4]==0x400 && c[5]==0x201;
         const bool panel=c[0]==0 && !c[1] && !c[2] && !c[3] && c[4]==2 && c[5]==0x18;
+        if(c[0]==5 && !hdmi)return 0;
         return hdmi || dp || panel ? 1 : 0;
     }
     if(b.config.profile.display==Display::XeD)

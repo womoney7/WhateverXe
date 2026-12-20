@@ -20,8 +20,9 @@ struct GT : XELP::SmallGTResources {
     }
 };
 static_assert(sizeof(GT)==6*sizeof(uint32_t),"Preserve GT resource layout");
-// The donor has three Combo clock slots. D/E need a separate clock allocator.
-constexpr uint32_t ComboBackendMask=XELP::ADLSComboBackend::mask(XELP::Donor::C004FC1A); // physical A/TC1/TC2, PHY A/B/C
+// The donor has three native slots. PHY D HDMI uses an owned translation;
+// PHY E remains excluded from the output backend.
+constexpr uint32_t ComboBackendMask=XELP::ADLSComboBackend::extendedMask(XELP::Donor::C004FC1A); // PHY A/B/C plus fixed-HDMI PHY D
 struct Port {
     uint32_t ddi {},phy {},buffer {},clock {},clockShift {},clockOff {},hpd {};
     static bool resolve(uint32_t ddi,Port &out) {
@@ -94,6 +95,26 @@ struct Wiring {
         for(unsigned d=3;d<XELP::PortCount;++d)if(selected()&(1U<<d))mask|=2U<<(2*d);
         return valid?mask:0;
     }
+    // Only two unused donor records on the verified desktop topology.
+    // Never infer absence from a low HPD level on a wired connector.
+    bool absentMediaPort(const void *platform,const void *port,const void *controller) const {
+        if(!valid || panel || hdmi!=0x20 || dp!=8 || excluded!=0x40 ||
+           pin[3]!=9 || pin[5]!=11 || !platform || !port || !controller)return false;
+        auto p=static_cast<const uint8_t *>(port);
+        auto base=static_cast<const uint8_t *>(platform);
+        auto record=*reinterpret_cast<const uint32_t *const *>(p+0x548);
+        const uint32_t panelSlot[]={0,0,0,0,2,0x18};
+        const uint32_t tc2Slot[]={4,10,1,1,0x400,0x201};
+        if(static_cast<const void *>(record)==base+0x20) {
+            if(memcmp(record,panelSlot,sizeof(panelSlot)))return false;
+        } else if(static_cast<const void *>(record)==base+0x20+4*24) {
+            if(memcmp(record,tc2Slot,sizeof(tc2Slot)))return false;
+        } else return false;
+        auto owner=static_cast<const uint8_t *>(controller);
+        auto access=*reinterpret_cast<const void *const *>(p+0x578);
+        return access && *reinterpret_cast<const void *const *>(owner+0xC40)==access &&
+            *reinterpret_cast<const void *const *>(owner+0xD40)==platform;
+    }
     bool laneConsumer(const uint32_t *refs) const {
         if(!valid || !refs)return false;
         for(unsigned d=3;d<XELP::PortCount;++d)if((selected()&(1U<<d)) && refs[d])return true;
@@ -140,7 +161,9 @@ struct Wiring {
             const auto &p=ports.port[d];Port port;
             if(!Port::resolve(d,port) || XELP::VBT::ddi(XELP::Family::AlderLakeS,p.dvo)!=d)continue;
             const bool isHDMI=p.fixedTMDS();
-            const bool isDP=(p.type&0x14)==0x14 && !(p.type&(0x1000|0x400|0x20|1)) &&
+            if(d==5 && !isHDMI)continue; // PHY D DP has no qualified AUX backend.
+            // VBT DP requires digital + DisplayPort output, not TMDS signaling.
+            const bool isDP=(p.type&6)==6 && !(p.type&(0x1000|0x400|0x20|1)) &&
                 !(p.flags&0x17) && !(p.capabilities&3);
             if(!isHDMI && !isDP)continue;
             // The native AUX engine is tied to physical DDI. Cross-routed

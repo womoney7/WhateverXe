@@ -85,6 +85,7 @@ struct NativePorts {
 // DP-alt uses the existing typeC mask and an optional capability; ABI3 layout
 // stays unchanged. An older provider must not bind the new route.
 constexpr uint32_t ProbeABI=3,ProbeCapabilityABI=1,ProbeDisplay13ComboDP=1U,ProbeDisplay13FixedTC=2U,ProbeDisplay13FixedDP=4U,ProbeDisplay13Panel=8U,ProbeDisplay13DPAlt=16U;
+constexpr uint32_t ProbeADLSHDMID=32U;
 using QueryProbeCapabilities=uint32_t (*)(uint32_t,uint32_t);
 // Optional export: old ABI3 providers remain valid for their existing routes,
 // but their lack of a capability reply cannot authorize a new DP route.
@@ -111,11 +112,13 @@ struct ProbeConfig {
     bool valid() const {
         if(abi!=ProbeABI || bytes!=sizeof(ProbeConfig) || !profile.displayAdmitted() ||
            !same(profile,identify(profile.identity,profile.revision,profile.effectiveIdentity)))return false;
-        // ADL-S firmware routes use the donor's three Combo PHY slots.
-        // Its TC label grants neither Type-C nor Dekel register access.
+        // Keep old providers' three-slot contract; PHY D HDMI is a separate
+        // capability using transaction-local clock translation, never Dekel.
         if(displayAdapter(profile.family)==DisplayAdapter::ADLS) {
-            const auto capacity=ADLSComboBackend::mask(profile.donor);
-            return profile.display==Display::XeD && combo && !(combo&~capacity) && comboBackend==capacity &&
+            const auto legacyCapacity=ADLSComboBackend::mask(profile.donor);
+            const auto capacity=ADLSComboBackend::extendedMask(profile.donor);
+            return profile.display==Display::XeD && combo && !(combo&~comboBackend) &&
+                (comboBackend==legacyCapacity || comboBackend==capacity) && !(combo&~capacity) &&
                 !(excluded&~PortMask) && !(excluded&combo) && !legacy && !typeC && !legacyBackend;
         }
         if((combo&~7U) || ((legacy|typeC|excluded|legacyBackend)&~0x1F8U) ||

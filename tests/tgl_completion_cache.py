@@ -6,6 +6,7 @@ repo = Path(__file__).resolve().parents[1]
 source = (repo/'WhateverXe/kern_xe.cpp').read_text()
 data = Path(sys.argv[1]).read_bytes()
 assert hashlib.sha256(data).hexdigest() in {
+ '6c8ab6cce50b9529679ee4fdf5b1c37d091677d945076f41cb4b7f8196c51449', # Graphics 0.4.6 Tahoe
  '890735a93a19d3ddda24ff31bda3075dbd145fb7b26c11769f33c4564a8027ac',
  'bd1a21f5e622aadabdab6441f6b5c38ed73fa3053c783fdf0fb7e4b309f273d0'}
 def arrays(name):
@@ -17,7 +18,10 @@ for at, a, b in zip([0x84ea4, 0x84f95], old, new):
     expected = bytearray(a); expected[3] |= 2; expected[6] = (expected[6] & ~8) | 4; expected[9] |= 0x20
     assert b == expected
 assert 'tahoeTrialScope=!adlnDetected && checkKernelArgument("-disablegfxfirmware")' in source
-assert 'completionCacheRequested=tahoeTrialScope && !(tglTahoeDisabledTrials&1)' in source
+flat = ''.join(source.split())
+assert 'adlsStampTrial=tahoeTrialScope&&xeProfile.identity==0x46808086&&!xeProfile.overridden()&&checkKernelArgument("-wex-adls-media")&&checkKernelArgument("-wex-adls-stamp");' in flat
+assert 'completionCacheRequested=tahoeTrialScope&&(!(tglTahoeDisabledTrials&1)||adlsStampTrial);' in flat
+assert 'tglTahoeDisabledTrials=31;' in flat
 assert 'recoveryOK && completionCacheOK' in source
 first = arrays('flushReplace')[0]
 code = r'''

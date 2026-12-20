@@ -14,7 +14,7 @@ struct IO {
 	uint32_t tail {ResetIndex}, tailReads {}, entryReads {}, mmioReads {}, writes {}, delays {};
 	uint64_t clock {}, publishAt {UINT64_MAX}, publishValue {0x123456789abcdef0ULL};
 	uint32_t publishIndex {};
-	bool fenced {}, advanceClock {true};
+	bool fenced {}, advanceClock {true}, publishMMIO {false};
 	std::vector<unsigned> resetOrder;
 	void resetPointers(uint32_t n) { assert(n == 11); resetOrder.push_back(1); }
 	void writeTail(uint32_t n) { tail = n; resetOrder.push_back(2); }
@@ -25,7 +25,10 @@ struct IO {
 	void delayUs(unsigned n) {
 		assert(n == 1); ++delays;
 		if (advanceClock) clock += 1000;
-		if (clock >= publishAt) slots[publishIndex] = publishValue;
+		if (clock >= publishAt) {
+   if(publishMMIO)mmio[mmioOffset(publishIndex)/8]=publishValue;
+   else slots[publishIndex] = publishValue;
+  }
 	}
 	uint64_t readEntry(uint32_t i) { assert(fenced); ++entryReads; return slots.at(i); }
 	void writeEntry(uint32_t i, uint64_t n) { slots.at(i) = n; ++writes; }
@@ -53,6 +56,64 @@ static void fresh(State &state, IO &io) {
 	assert((io.resetOrder == std::vector<unsigned>{1, 2, 3, 1}));
 	for (auto v : io.slots) assert(v == Sentinel);
 	io.writes = 0;
+}
+
+// A published tail can precede a coherent event (Intel TGL CSB errata).
+// Never reinterpret the captured same-submission/no-new-queue event.
+static void publicationTests() {
+ constexpr uint64_t invalid=0x000f8000000f8000ULL;
+ constexpr uint64_t valid=0x03ff8000000f8001ULL;
+ for (unsigned delay=1;delay<=10;++delay) {
+  State state;IO io;fresh(state,io);io.fenced=true;
+  io.slots[0]=invalid;io.publishAt=delay*1000;io.publishValue=valid;
+  const auto sample=readEvent(0,io);
+  assert(sample.raw==valid && sample.source==Source::RetriedHWSP);
+  assert(sample.retries==delay && io.writes==0 && io.mmioReads==0);
+ }
+ // Captured failure shape: HWSP sentinel, invalid indexed MMIO entry,
+ // then a coherent publication in the SAME bank. Dispatch exactly once.
+ {
+  State state;IO io;fresh(state,io);io.tail=0;io.mmio.fill(invalid);
+  io.publishAt=13000;io.publishValue=valid;io.publishMMIO=true;
+  unsigned calls=0;
+  auto accept=[&](const Sample &sample) {
+   ++calls;assert(sample.raw==valid && sample.source==Source::MMIO);
+   return handlerFor(classify(sample.raw))==Handler::IdleToActive;
+  };
+  assert(drain<true>(state,io,accept)==Error::None && calls==1 && state.head==0);
+  assert(io.delays==13 && io.slots[0]==Sentinel);
+  assert(drain<true>(state,io,accept)==Error::None && calls==1);
+ }
+ {
+  State state;IO io;fresh(state,io);io.tail=0;io.mmio.fill(invalid);
+  unsigned calls=0;
+  auto reject=[&](const Sample &sample) {++calls;assert(sample.raw==invalid);return false;};
+  assert(drain<true>(state,io,reject)==Error::Rejected && calls==1);
+  assert(drain<true>(state,io,reject)==Error::Rejected && calls==1);
+ }
+ // Persistently invalid data remains invalid, bounded even if clock stops.
+ {
+  State state;IO io;fresh(state,io);io.fenced=true;io.advanceClock=false;
+  io.slots[0]=invalid;
+  auto sample=readEvent(0,io);
+  assert(sample.raw==invalid && sample.retries==10 && io.delays==10);
+  assert(handlerFor(classify(sample.raw))==Handler::Invalid && io.writes==0);
+ }
+ // MMIO fallback must re-read the same indexed slot, never the FIFO or
+ // another slot, and prefer a real HWSP publication if it arrives later.
+ {
+  State state;IO io;fresh(state,io);io.fenced=true;io.mmio.fill(invalid);
+  io.publishAt=13000;io.publishValue=valid;
+  const auto sample=readEvent(0,io);
+  assert(sample.raw==valid && sample.source==Source::RetriedHWSP);
+  assert(io.delays==13 && io.writes==0);
+ }
+ {
+  State state;IO io;fresh(state,io);io.fenced=true;io.mmio.fill(invalid);
+  io.advanceClock=false;const auto sample=readEvent(0,io);
+  assert(sample.raw==invalid && sample.source==Source::MMIO);
+  assert(io.delays==20 && io.mmioReads==11 && io.writes==0);
+ }
 }
 
 static void eventTests() {

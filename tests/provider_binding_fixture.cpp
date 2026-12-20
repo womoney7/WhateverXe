@@ -71,7 +71,7 @@ int main(int argc,char **argv) {
  assert(!xelpSelectedDevice(&foreignPCI));
  assert(!xelpDisplay13Device(&foreignPCI));
  config.combo=3;config.comboBackend=adln?3:7;config.legacy=adln?0:0x1F8;config.legacyBackend=adln?0:0x1F8;
- if(adls){config.combo=8;config.comboBackend=0x19;config.legacy=config.legacyBackend=0;}
+ if(adls){config.combo=!strcmp(argv[1],"adls-hdmid")?32:8;config.comboBackend=!strcmp(argv[1],"adls-hdmid")?0x39:0x19;config.legacy=config.legacyBackend=0;}
  if(adls && !rejected){assert(hardwareAllowed(&controller));assert(!tglProbePort(&port));}
  if(adlp){config.combo=0;config.comboBackend=3;config.legacy=8;config.legacyBackend=0x78;}
  // The contract derives generation from physical identity, not boot args.
@@ -128,7 +128,7 @@ int main(int argc,char **argv) {
    const uint32_t bases[]={0x163000,0x16E000,0x16F000};const auto base=bases[(d-3)/2];
    *reinterpret_cast<uint32_t *>(mmio.data()+base+0x8A0)=0x10;
    *reinterpret_cast<uint32_t *>(mmio.data()+base+0x890)=1U<<((d-3)%2);}
-  assert(tglProbePort(&port)==(adls?(d==3?1U:0U):adln?(d<2?1U:0U):(d<3?1U:4U)));
+  assert(tglProbePort(&port)==(adls?(d==(!strcmp(argv[1],"adls-hdmid")?5U:3U)?1U:0U):adln?(d<2?1U:0U):(d<3?1U:4U)));
   if(adln){
    const uint32_t dp[]={d,d+1,1,0,0x400,0x201};memcpy(rec,dp,sizeof(dp));
    assert(tglProbePort(&port)==(d<2?1U:0U));

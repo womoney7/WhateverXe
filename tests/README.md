@@ -791,6 +791,8 @@ Useful primary references include
 and [PCI classifications](https://github.com/torvalds/linux/blob/v6.12/include/drm/i915_pciids.h).
 These sources specify hardware facts, not Apple private ABI compatibility.
 
+Local ADL-S additions retain DDI5 fixed-HDMI clock/PHY translation and CSB bounded re-observation. `adls_combo_init` executes production port enumeration with bound port mocks; `adls_voltage_native` requires the exact Tahoe framebuffer input and executes its voltage classifier with mock port objects. Neither qualifies physical output or scheduling.
+
 ### Display13 deferred IRQ, GGTT resume and AUX backlight
 
 `display13_irq_rearm` executes the production enable/disable/VBL wrappers and

@@ -23,7 +23,7 @@ fixture = Path(__file__).with_name('compat_producer_fixture.cpp').read_text()
 fixture = fixture.replace('// TC_MASK_METHOD', mask).replace('// PROBE_METHODS', methods)
 with tempfile.TemporaryDirectory(prefix='compat-producer-') as directory:
     exe = compile_fixture(directory, fixture)
-    for mode in ['tgl-combo','tgl-tc','adls','adln-hdmi','adln-two',
+    for mode in ['tgl-combo','tgl-tc','adls','adls-hdmid','adls-hdmid-missing','adln-hdmi','adln-two',
                  'tc-hdmi','tc-dp','tc-alt','panel','dsi',
                  'tc-dp-missing-aux','panel-missing-power','dsi-missing-resource',
                  'panel-alt-wait-hooks','panel-alt-wait-capability','mixed-fixed-tc']:

@@ -31,6 +31,7 @@ void tglAUXRecord(void *,uint32_t,bool,uint32_t,uint32_t,uint32_t) {}
 uint32_t providerProbe(void *);
 uint32_t nativeHPD(void *) {return 1;}
 struct XE {
+ bool adlsMediaRequested=false,tglHDMIWiringApplied=false;
  bool adlsDisplaySelected=false;AlderLakeS::Wiring adlsWiring;
  uint32_t tglModularProbed=0;
  uint64_t tglPlatformCopy[0x1c0/8] {};
@@ -67,6 +68,32 @@ int main(int argc,char **) {
  auto mmio=(uint8_t*)mmap(nullptr,size,PROT_NONE,MAP_PRIVATE|MAP_ANON,-1,0);assert(mmio!=MAP_FAILED);
  assert(mprotect(mmio,0xD0000,PROT_READ|PROT_WRITE)==0);
  alignas(8) uint8_t port[0x1000] {},access[0x80] {};
+
+ alignas(8) uint8_t mediaController[0xD50]{};
+ object.tglObservationController=mediaController;
+ auto base=reinterpret_cast<uint8_t*>(object.tglPlatformCopy);
+ *reinterpret_cast<void**>(mediaController+0xD40)=base;
+ *reinterpret_cast<void**>(mediaController+0xC40)=port;
+ *reinterpret_cast<void**>(port+0x578)=port;
+ auto &w=object.adlsWiring;w.valid=true;w.dp=8;w.hdmi=32;w.excluded=64;w.pin[3]=9;w.pin[5]=11;
+ object.tglHDMIWiringApplied=true;
+ const uint32_t slots[][6]={{0,0,0,0,2,24},{4,10,1,1,1024,513},{3,9,1,0,1024,513},{5,11,2,0,2048,514},{6,12,1,1,1024,513}};
+ for(auto &slot:slots){
+  auto c=reinterpret_cast<uint32_t*>(base+32+24*slot[0]);memcpy(c,slot,24);
+  *reinterpret_cast<uint32_t**>(port+0x548)=c;
+  object.adlsMediaRequested=true;
+  bool absent=slot[0]==0||slot[0]==4;
+
+  assert(XE::wrapTGLHPDState(port)==(absent?0:1));
+  w.panel=1;assert(XE::wrapTGLHPDState(port)==1);w.panel=0;
+  w.excluded=80;assert(XE::wrapTGLHPDState(port)==1);w.excluded=64;
+  c[5]^=1;assert(XE::wrapTGLHPDState(port)==1);c[5]^=1;
+  *reinterpret_cast<void**>(mediaController+0xC40)=nullptr;
+  assert(XE::wrapTGLHPDState(port)==1);*reinterpret_cast<void**>(mediaController+0xC40)=port;
+  object.adlsMediaRequested=false;assert(XE::wrapTGLHPDState(port)==1);
+ }
+ object.tglObservationController=nullptr;object.tglHDMIWiringApplied=false;
+ memset(object.tglPlatformCopy,0,sizeof(object.tglPlatformCopy));object.adlsWiring={};
  uint32_t config[8] {4};
  *reinterpret_cast<uint32_t **>(port+0x548)=config;
  *reinterpret_cast<uint8_t **>(port+0x578)=access;

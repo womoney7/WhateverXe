@@ -18,7 +18,10 @@ fixture=r'''
 #include <initializer_list>
 #include <sys/mman.h>
 constexpr uint32_t kIOReturnNoDevice=0xe00002c0;
-struct XE { bool tglActive{},display13FramebufferRequested{}; uintptr_t orgTGLRunAUX{};
+#include "kern_alderlake_s.hpp"
+struct XE { bool adlsMediaRequested{},tglHDMIWiringApplied{}; AlderLakeS::Wiring adlsWiring;
+ uint64_t tglPlatformCopy[56] {}; void *tglObservationController{};
+ bool tglActive{},display13FramebufferRequested{}; uintptr_t orgTGLRunAUX{};
  static uint32_t wrapTGLRunAUX(void*,uint32_t,uint32_t*,uint32_t,bool); } object,*callbackXE=&object;
 #define FunctionCast(f,p) reinterpret_cast<decltype(&f)>(p)
 bool requested;unsigned queries,nativeCalls,observerCalls,publications,powerRefs=5;
@@ -77,7 +80,30 @@ int main(){
  config[0]=0;config[4]=2;*reinterpret_cast<uint32_t**>(port+0x548)=config;
  nativeCalls=observerCalls=publications=0;
  assert(XE::wrapTGLRunAUX(port,0,inaccessible,20,false)==kIOReturnNoDevice);
- assert(!nativeCalls&&!observerCalls&&publications==1&&powerRefs==5);munmap(inaccessible,4096);
+ assert(!nativeCalls&&!observerCalls&&publications==1&&powerRefs==5);
+ alignas(8) uint8_t controller[0xD50]{};
+ object.tglObservationController=controller;
+ auto base=reinterpret_cast<uint8_t*>(object.tglPlatformCopy);
+ *reinterpret_cast<void**>(controller+0xD40)=base;
+ *reinterpret_cast<void**>(controller+0xC40)=port;
+ *reinterpret_cast<void**>(port+0x578)=port;
+ auto &w=object.adlsWiring;w.valid=true;w.dp=8;w.hdmi=32;w.excluded=64;w.pin[3]=9;w.pin[5]=11;
+ object.tglHDMIWiringApplied=true;
+ const uint32_t slots[][6]={{0,0,0,0,2,24},{4,10,1,1,1024,513},{3,9,1,0,1024,513},{5,11,2,0,2048,514},{6,12,1,1,1024,513}};
+ for(auto &slot:slots){
+  auto c=reinterpret_cast<uint32_t*>(base+32+24*slot[0]);memcpy(c,slot,24);
+  *reinterpret_cast<uint32_t**>(port+0x548)=c;
+  object.adlsMediaRequested=true;
+  bool absent=slot[0]==0||slot[0]==4;
+
+  if(absent)assert(XE::wrapTGLRunAUX(port,0,inaccessible,20,false)==kIOReturnNoDevice);
+  else {
+   requested=false;expectedPort=port;expectedPacket=packet;expectedLength=20;expectedCommand=1;expectedFlag=false;
+   originalHeader=packet[0];nativeCalls=observerCalls=0;nativeResult=17;
+   assert(XE::wrapTGLRunAUX(port,1,packet,20,false)==17 && nativeCalls==1);
+  }
+ }
+ munmap(inaccessible,4096);
  printf("PASS: %u production AUX entries preserve native arguments/results/observer and upper power ownership; explicit absent eDP alone fails early, including inaccessible packet\n",cases+1);
 }
 '''
@@ -86,13 +112,13 @@ mutations=[
  ('lost_opt_in','checkKernelArgument("-wex-no-edp")','true'),
  ('lost_panel_role','config[4] == 2','true'),
  ('lost_native','const auto result = FunctionCast(wrapTGLRunAUX, callbackXE->orgTGLRunAUX)(port, command, packet, length, flag);','const auto result = 0U;'),
- ('wrong_failure','return kIOReturnNoDevice;','return 0;'),
+ ('wrong_failure','\t\t\treturn kIOReturnNoDevice;','return 0;'),
 ]
 with tempfile.TemporaryDirectory(prefix='tgl-no-edp-') as directory:
  d=Path(directory)
  def exercise(name,text):
   cpp=d/(name+'.cpp');exe=d/name;cpp.write_text(fixture.replace('// PRODUCTION',text))
-  subprocess.run(['clang++','-std=c++14','-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer',str(cpp),'-o',str(exe)],check=True)
+  subprocess.run(['clang++','-std=c++14','-O1','-g','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I'+str(repo/'WhateverXe'),str(cpp),'-o',str(exe)],check=True)
   return subprocess.run([str(exe)],capture_output=True,text=True)
  result=exercise('production',body)
  if result.returncode:print(result.stderr,end='');raise SystemExit(result.returncode)

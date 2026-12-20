@@ -61,6 +61,7 @@ struct XE {
     bool display13TrainingReady=true,display13FramingReady=true,display13ClockOrderReady=true;
     bool tglPanelPowerPropertyReady=true,tglEDPTranscoderReady=true,tglPanelDepthReady=true,tglPanelTimingReady=true,display13PanelPWMReady=true;
     bool dsiResourcesReady=false;
+    bool adlsHDMIDProbeReady=false;
     void *adlnTopologyController=nullptr;
     alignas(8) uint8_t adlnPlatform[0x1C0]{};
     Display13OutputWiring adlnOutputWiring;
@@ -101,7 +102,7 @@ int main(int argc,char **argv) {
     const uint32_t panel[]={0,0,0,0,2,0x18},comboB[]={1,2,1,0,0x400,0x201};
     memcpy(donor+0x20,panel,sizeof(panel));memcpy(donor+0x38,comboB,sizeof(comboB));
     memcpy(platform,donor,sizeof(platform));
-    const bool tgl=!strncmp(mode,"tgl",3),adls=!strcmp(mode,"adls");
+    const bool tgl=!strncmp(mode,"tgl",3),adls=!strncmp(mode,"adls",4);
     pci.identity=tgl?0x9A498086:adls?0x46908086:!strncmp(mode,"adln",4)?0x46D28086:0x46A68086;
     pci.revision=adls?12:0;controller.provider=&pci;xe.xeProfile=XELP::deviceProfile(&pci);
     map.address=reinterpret_cast<uintptr_t>(mmio.data());map.bytes=0x1000000;
@@ -126,6 +127,7 @@ int main(int argc,char **argv) {
     } else if(adls){
         xe.adlsDisplaySelected=xe.tglHDMIWiringApplied=true;
         xe.adlsWiring.valid=true;xe.adlsWiring.hdmi=8;xe.adlsWiring.pin[3]=9;selected=3;
+        if(strstr(mode,"hdmid")){xe.adlsWiring.hdmi=1U<<5;xe.adlsWiring.pin[3]=0;xe.adlsWiring.pin[5]=11;selected=5;xe.adlsHDMIDProbeReady=!strstr(mode,"missing");}
         assert(xe.adlsWiring.apply(platform,sizeof(platform)));
     } else {
         xe.adlnTopologyController=&controller;xe.display13FBTopologyHooksReady=true;
@@ -168,11 +170,14 @@ int main(int argc,char **argv) {
     }
     const bool dsiMissing=!strcmp(mode,"dsi-missing-resource");
     if(dsiMissing)xe.dsiResourcesReady=false;
-    assert(xe.xelpBindProbe(&controller)==!dsiMissing);
-    if(dsiMissing){
+    const bool hdmiDMissing=!strcmp(mode,"adls-hdmid-missing");
+    assert(xe.xelpBindProbe(&controller)==!(dsiMissing || hdmiDMissing));
+    if(dsiMissing || hdmiDMissing){
         assert(!probeBindingState && !controller.retains && !access.retains && !map.retains);
         assert(!IORegistryEntry::getRegistryRoot()->bound);
-        xe.dsiResourcesReady=true;assert(xe.xelpBindProbe(&controller));
+        if(hdmiDMissing)xe.adlsHDMIDProbeReady=true;
+        else xe.dsiResourcesReady=true;
+        assert(xe.xelpBindProbe(&controller));
     }
     assert(IORegistryEntry::getRegistryRoot()->bound && controller.retains==1 && access.retains==1 && map.retains==1);
     field<void *>(&port,0x548)=platform+0x20+24*selected;

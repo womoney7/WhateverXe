@@ -20,8 +20,12 @@ AlderLakeS::ClockAllocation allocation;
 AlderLakeS::ClockTranslation translation;
 bool managed;
 uint32_t readReg(void *p,unsigned long reg){
- if(managed)reg=translation.reg(reg,reinterpret_cast<uintptr_t>(__builtin_return_address(0))-reinterpret_cast<uintptr_t>(image));
- assert(p==access);assert(mmio.count(reg));return mmio.at(reg);
+ const auto pc=reinterpret_cast<uintptr_t>(__builtin_return_address(0))-reinterpret_cast<uintptr_t>(image);
+ const auto nativeReg=reg;
+ if(managed)reg=translation.reg(reg,pc);
+ assert(p==access);assert(mmio.count(reg));
+ const auto value=mmio.at(reg);
+ return managed && nativeReg==0x164280 && translation.extendedMux(pc)?translation.readValue(value,pc):value;
 }
 void writeReg(void *p,unsigned long reg,uint32_t v){
  assert(p==access);
@@ -29,8 +33,14 @@ void writeReg(void *p,unsigned long reg,uint32_t v){
  if(reinterpret_cast<uintptr_t>(__builtin_return_address(0))==reinterpret_cast<uintptr_t>(image+0x6d973))
   TGLComboPLLFraction::adjust(at<uint32_t>(ctl,0xEA8),reg==0x164294?0x164284:reg,v);
  if(managed){
-  reg=translation.reg(reg,pc);
-  if(reg==0x164280 && translation.enabling && pc==0x6d77e) {
+  const auto nativeReg=reg;reg=translation.reg(reg,pc);
+  if(nativeReg==0x164280 && translation.extendedMux(pc)) {
+   v=translation.mux(v,pc);
+   if(translation.enabling && pc==0x6d77e)
+    translation.prepareMux([](uint32_t r){return mmio.at(r);},
+     [](uint32_t r,uint32_t value){events.push_back({1,r,value});mmio[r]=value;},v);
+   v=translation.physicalMux(v,mmio.at(reg),pc);
+  } else if(reg==0x164280 && translation.enabling && pc==0x6d77e) {
    v=translation.mux(v,pc);
    translation.prepareMux([](uint32_t r){return mmio.at(r);},
     [](uint32_t r,uint32_t value){events.push_back({1,r,value});mmio[r]=value;},v);
@@ -44,13 +54,15 @@ void writeReg(void *p,unsigned long reg,uint32_t v){
   v&=~0x44000000U;
   if((v&0x08000000U) && fault!=1)v|=0x04000000U;
   if((v&0x80000000U) && fault!=2)v|=0x40000000U;
+  if(fault==3 && !(v&0x80000000U))v|=0x40000000U; // stuck LOCK on disable
+  if(fault==4 && !(v&0x08000000U))v|=0x04000000U; // stuck power ACK
  }
  mmio[reg]=v;
 }
 void mailbox(void *p,uint32_t command,uint32_t value,bool wait){assert(p==ctl && command==7 && !wait);events.push_back({2,command,value});}
 uint32_t voltage(void *p){assert(p==ctl);return 1;}
-void getDDI(void *p){assert(p==port && (at<uint32_t *>(p,0x548)[0]==0 || at<uint32_t *>(p,0x548)[0]==3 || at<uint32_t *>(p,0x548)[0]==4));events.push_back({3,3,1});}
-void putDDI(void *p){assert(p==port && (at<uint32_t *>(p,0x548)[0]==0 || at<uint32_t *>(p,0x548)[0]==3 || at<uint32_t *>(p,0x548)[0]==4));events.push_back({3,3,0});}
+void getDDI(void *p){assert(p==port && (at<uint32_t *>(p,0x548)[0]==0 || at<uint32_t *>(p,0x548)[0]==3 || at<uint32_t *>(p,0x548)[0]==4 || at<uint32_t *>(p,0x548)[0]==5));events.push_back({3,3,1});}
+void putDDI(void *p){assert(p==port && (at<uint32_t *>(p,0x548)[0]==0 || at<uint32_t *>(p,0x548)[0]==3 || at<uint32_t *>(p,0x548)[0]==4 || at<uint32_t *>(p,0x548)[0]==5));events.push_back({3,3,0});}
 void delay(unsigned n){assert(n==1);++delays;}
 void error(const char *,...){++errors;}
 void redirectCall(unsigned site,uintptr_t target,unsigned stub){
@@ -129,26 +141,29 @@ int main(int argc,char **argv){
   mmio[r.cfg0]=0x1234+pll;mmio[r.cfg1]=0x5678+pll;
  };
  auto run=[&](unsigned phy,bool on) {
-  config[0]=phy?phy+2:0;config[2]=1;at<uint8_t>(port,0x114)=1;at<uint32_t>(port,0x128)=20;
+  config[0]=phy?phy+2:0;config[1]=phy?config[0]+6:1;
+  config[2]=phy==3?2:1;config[3]=0;config[4]=phy==3?0x800:0x400;config[5]=phy==3?0x202:0x201;
+  at<uint8_t>(port,0x114)=1;at<uint32_t>(port,0x128)=20;
+  uint32_t params[]={464,2049,2,3,2};
   AlderLakeS::Port p;AlderLakeS::Port::resolve(config[0],p);
   auto choice=allocation.choose(p,snapshot(),on);assert(choice.valid);
   translation={phy,choice.pll,on};managed=true;
-  if(on){allocation.binding[phy]=choice.pll+1;enable(ctl,port,nullptr,nullptr);}
+  if(on){allocation.binding[phy]=choice.pll+1;enable(ctl,port,nullptr,phy==3?params:nullptr);}
   else {disable(ctl,port,choice.keepPLL?port:nullptr);
    AlderLakeS::PLL r;if(choice.keepPLL || (AlderLakeS::PLL::resolve(choice.pll,r)&&!(mmio[r.enable]&0xcc000000)))allocation.binding[phy]=0;
   }
   managed=false;assert(config[0]==(phy?phy+2:0));return choice;
  };
  unsigned sharedCases=0;
- for(unsigned target=0;target<3;++target)for(unsigned peer=0;peer<5;++peer)for(unsigned occupied=0;occupied<4;++occupied) {
+ for(unsigned target=0;target<4;++target)for(unsigned peer=0;peer<5;++peer)for(unsigned occupied=0;occupied<4;++occupied) {
   if(target==peer)continue;setup();routeOn(peer,occupied);
   const auto before=mmio;
   // A disabled output has no ownership merely because its stale selector is0.
   auto off=run(target,false);assert(off.keepPLL);
   auto on=run(target,true);assert(on.pll!=occupied);
   AlderLakeS::Port targetPort;AlderLakeS::Port::resolve(target?target+2:0,targetPort);
-  uint32_t lastMux=before.at(0x164280);
-  for(auto e:events)if(e.kind==1 && e.reg==0x164280) {
+  uint32_t lastMux=before.at(targetPort.clock);
+  for(auto e:events)if(e.kind==1 && e.reg==targetPort.clock) {
    if((e.value^lastMux)&(3U<<targetPort.clockShift))assert((lastMux&targetPort.clockOff)&&(e.value&targetPort.clockOff));
    lastMux=e.value;
   }
@@ -158,6 +173,32 @@ int main(int argc,char **argv){
   for(auto reg:{active.enable,active.cfg0,active.cfg1})assert(mmio[reg]==before.at(reg));
   assert(!errors && !delays);++sharedCases;
  }
+ // DDI5 HDMI uses the real native slot2 body, physical PHY D mux bank,
+ // and any allocated PLL. Exercise every HDMI divisor/reference encoding.
+ unsigned hdmiDCases=0;
+ for(unsigned ref=0;ref<=2;++ref)for(unsigned p:{2U,3U,5U,7U})
+ for(unsigned k:{1U,2U,3U})for(unsigned q:{1U,3U})for(unsigned occupied=0;occupied<4;++occupied) {
+  setup();routeOn(2,occupied);const auto before=mmio;at<uint32_t>(ctl,0xea8)=ref;
+  config[0]=5;config[1]=11;config[2]=2;config[3]=0;config[4]=0x800;config[5]=0x202;
+  AlderLakeS::Port d;assert(AlderLakeS::Port::resolve(5,d));
+  const auto choice=allocation.choose(d,snapshot(),true);assert(choice.valid && choice.pll!=occupied);
+  translation={3,choice.pll,true};allocation.binding[3]=choice.pll+1;managed=true;
+  uint32_t params[]={464,2049,p,q,k};AlderLakeS::HDMIClock expected;
+  assert(AlderLakeS::HDMIClock::encode(params,ref,expected));
+  enable(ctl,port,nullptr,params);managed=false;
+  AlderLakeS::PLL target,peer;assert(AlderLakeS::PLL::resolve(choice.pll,target) && AlderLakeS::PLL::resolve(occupied,peer));
+  assert(!errors && !delays && config[0]==5);
+  assert(mmio[target.cfg0]==expected.cfg0 && mmio[target.cfg1]==expected.cfg1 && mmio[target.enable]==0xCC000000);
+  assert(mmio[0x164280]==before.at(0x164280));
+  assert(mmio[0x1642bc]==((before.at(0x1642bc)&~0x13U)|choice.pll));
+  for(auto reg:{peer.enable,peer.cfg0,peer.cfg1})assert(mmio[reg]==before.at(reg));
+  translation.enabling=false;managed=true;disable(ctl,port,nullptr);managed=false;
+  assert(!errors && !delays && config[0]==5 && !mmio[target.enable]);
+  assert(mmio[0x164280]==before.at(0x164280) && (mmio[0x1642bc]&0x10U));
+  for(auto reg:{peer.enable,peer.cfg0,peer.cfg1})assert(mmio[reg]==before.at(reg));
+  ++hdmiDCases;
+ }
+ printf("PASS %u DDI5 HDMI native reference/divisor/peer-PLL cases; physical DDI and PHY C mux preserved.\n",hdmiDCases);
  // Inherited sharing: gate one output without stopping its peer's PLL.
  setup();routeOn(0,0);routeOn(1,0);auto before=mmio;
  assert(run(0,false).keepPLL);assert(mmio[0x46010]==before.at(0x46010));
@@ -165,19 +206,36 @@ int main(int argc,char **argv){
  assert(run(0,false).pll==1);assert(run(1,false).pll==0);assert(!mmio[0x46010]);
  // Failure leaves a reservation for teardown even though the gate never opens.
  for(unsigned failure:{1U,2U}) {
-  setup();routeOn(1,0);fault=failure;
-  assert(run(0,true).pll==1);assert(delays==2000 && errors==1);
-  fault=0;errors=delays=0;assert(run(0,false).pll==1);
-  assert(!allocation.binding[0] && !mmio[0x46014] && mmio[0x46010]==0xcc000000);
+  for(unsigned target:{0U,3U}) {
+   setup();routeOn(1,0);fault=failure;
+   const auto choice=run(target,true);assert(choice.pll==(target==3?3U:1U));assert(delays==2000 && errors==1);
+   const auto beforeMux=mmio[0x164280];
+   fault=0;errors=delays=0;assert(run(target,false).pll==choice.pll);
+   AlderLakeS::PLL pll;assert(AlderLakeS::PLL::resolve(choice.pll,pll));
+   assert(!allocation.binding[target] && !mmio[pll.enable] && mmio[0x46010]==0xcc000000);
+   if(target==3)assert(mmio[0x164280]==beforeMux);
+  }
+ }
+ // Bounded disable waits must retain the failed DDI5 clock reservation,
+ // protecting it from a later modeset until a real teardown succeeds.
+ for(unsigned failure:{3U,4U}) {
+  setup();routeOn(1,0);const auto on=run(3,true);assert(on.pll==3);
+  const auto before=mmio;fault=failure;auto off=run(3,false);
+  // This donor silently returns after the bounded disable poll expires.
+  assert(off.pll==3 && !off.keepPLL && !errors && delays==2000);
+  assert(allocation.binding[3]==4 && (mmio[0x1642bc]&0x10U));
+  assert(mmio[0x164280]==before.at(0x164280) && mmio[0x46010]==before.at(0x46010));
+  fault=errors=delays=0;off=run(3,false);
+  assert(off.pll==3 && !errors && !delays && !allocation.binding[3] && !mmio[0x46030]);
  }
  // Exhaustion refuses allocation; an enabled unknown PLL is never commandeered.
- setup();routeOn(1,0);routeOn(2,1);routeOn(3,2);
+ setup();routeOn(1,0);routeOn(2,1);routeOn(3,2);routeOn(4,3);
  AlderLakeS::Port a;AlderLakeS::Port::resolve(0,a);assert(!allocation.choose(a,snapshot(),true).valid);
  setup();mmio[0x46010]=0xcc000000;assert(allocation.choose(a,snapshot(),true).pll==1);
  // A helper outside these two native functions must see physical addresses.
  translation={0,1,true};assert(translation.reg(0x46010,0x6bf80)==0x46010);
  assert(translation.reg(0x46010,0x6d03d)==0x46014);
- printf("PASS %u firmware-peer native clock cases, shared detach, partial-enable teardown, exhaustion and helper isolation.\n",sharedCases);
+ printf("PASS %u firmware-peer native clock cases, shared detach, partial-enable teardown, exhaustion and helper isolation, and DDI5 bounded disable-timeout retention.\n",sharedCases);
  // Stop immediately after native GMBUS parameter validation, before MMIO.
  // Native request validation and its original return/status path execute.
  const uint8_t accepted[]={0x41,0xbc,0x78,0x56,0x34,0x12,0xe9};
@@ -191,5 +249,5 @@ int main(int argc,char **argv){
  }
  at<uint32_t>(request,0x38)=0x200;assert(bus(ctl,9,3,request)==0xe00002c2);
  munmap(image,0x400000);
- printf("PASS %u real donor Combo PLL enable/disable cases: physical A/TC1/TC2 preserved, PHY A/B/C selection, reference fraction, voltage/power order; 2 bounded timeout paths. MMIO and power hardware mocked.\n",cases);
+ printf("PASS %u real donor Combo PLL enable/disable cases: physical A/TC1/TC2 preserved, PHY A/B/C selection, reference fraction, voltage/power order; 8 bounded timeout cases. MMIO and power hardware mocked.\n",cases);
 }

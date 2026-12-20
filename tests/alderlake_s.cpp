@@ -173,5 +173,26 @@ int main() {
             assert(!Wiring::fromFirmware(invalid).panel);
         }
     }
+    // Pure DP has DIGITAL_OUTPUT|DISPLAYPORT_OUTPUT, without TMDS_DVI_SIGNALING
+    // (Linux v6.12 intel_vbt_defs.h: DEVICE_TYPE_DP=0x68C6).
+    {
+        XELP::VBT::Ports fw;fw.status=XELP::VBT::Status::Valid;
+        fw.present=(1U<<3)|(1U<<5)|(1U<<6);
+        fw.port[3]={0x68C6,7,2,0x10,0xC0,0};
+        fw.port[5]={0x60D2,3,4,0x30,0xC0,0};
+        fw.port[6]={0x68C6,11,5,0x50,0xC0,0};
+        auto w=Wiring::fromFirmware(fw);
+        assert(w.valid && w.dp==(1U<<3) && w.hdmi==(1U<<5) && w.pin[5]==11);
+        assert(w.excluded==(1U<<6));
+        for(unsigned bad=0;bad<5;++bad) {
+            auto invalid=fw;
+            if(bad==0)invalid.port[3].type&=~2U;
+            if(bad==1)invalid.port[3].aux=0x20;
+            if(bad==2)invalid.port[3].capabilities=1;
+            if(bad==3)invalid.port[3].flags|=1;
+            if(bad==4)invalid.port[3].type|=0x1000;
+            assert(!Wiring::fromFirmware(invalid).dp);
+        }
+    }
     puts("PASS ADL-S physical DDI/Combo PHY/HPD/PLL/DDC coordinates and ambiguous HDMI rejection");
 }

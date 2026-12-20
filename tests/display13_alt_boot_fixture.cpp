@@ -256,7 +256,7 @@ struct XE {
  static unsigned setDSIPortMode(OSObject*,unsigned){assert(false);return 1;}
  bool bindDSIResources(IOService*){assert(false);return false;}
  bool adoptDSIBootPath(IOService*,OSObject*){assert(false);return false;}
- bool adlsDisplaySelected=false,tglHDMIWiringApplied=false,tglTCWiringLoaded=false,dsiResourcesReady=false;
+ bool adlsHDMIDProbeReady=false,adlsDisplaySelected=false,tglHDMIWiringApplied=false,tglTCWiringLoaded=false,dsiResourcesReady=false;
  AlderLakeS::Wiring adlsWiring;
  TGLHDMIWiring tglHDMIWiring;
  TGLTCWiring tglTCWiring;

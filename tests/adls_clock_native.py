@@ -4,7 +4,11 @@ from pathlib import Path
 import hashlib,re,struct,subprocess,sys,tempfile
 r=Path(__file__).resolve().parents[1]
 b=bytearray(Path(sys.argv[1]).read_bytes())
-assert hashlib.sha256(b).hexdigest()=='c004fc1ac9ee4157e2e12736f40fa6639bde025a279326beeb9dd48c9b445731'
+# Explicit artifacts only; every patched instruction/table is verified below.
+assert hashlib.sha256(b).hexdigest() in {
+    'c004fc1ac9ee4157e2e12736f40fa6639bde025a279326beeb9dd48c9b445731',
+    '115a4616e862228a8c82df6e52ba41ac02b9750f116352ff3575aadcc950888e',
+}
 s=(r/'WhateverXe/kern_xe.cpp').read_text()
 for name,off in [('On',0x6cfd3),('Select',0x6d222),('SelectC',0x6d219),('SelectCPLL',0x6d4a2),('Off',0x6dca8),('Bus',0x53b66)]:
     def array(suffix):

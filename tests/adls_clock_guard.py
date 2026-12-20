@@ -49,7 +49,7 @@ int main(){
   uint32_t config[]={ddi,state.adlsWiring.pin[ddi],isDP?1U:2U,0,isDP?0x400U:0x800U,isDP?0x201U:0x202U};
   auto bound=reinterpret_cast<uint32_t *>(state.tglPlatformCopy+0x20+24*ddi);memcpy(bound,config,sizeof(config));
   at<void *>(port,0x548)=bound;at<uint32_t>(port,0x5B8)=route.phyBase()+0x10C;
-  assert(XE::adlsClockTarget(ctl,port,nullptr)==(ddi<=4));
+  assert(XE::adlsClockTarget(ctl,port,nullptr)==(ddi<=4 || (ddi==5 && !isDP)));
   state.adlsWiring.valid=false;assert(!XE::adlsClockTarget(ctl,port,nullptr));
  }
  state={};state.adlsClockReady=true;state.tglObservationController=ctl;state.adlsWiring.valid=true;state.adlsWiring.panel=1;

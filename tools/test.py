@@ -38,7 +38,7 @@ display13_retirement display13_trial_retirement display13_port_wait display13_ag
 display13_boot_handoff display13_clock_runtime display13_training_frontend framebuffer_donor_runtime compat_bundle_version dsi_backlight_adapter
 dsi_restart dsi_panel dsi_command_adapter dsi_irq_live dsi_surface_adapter dsi_aperture_adapter
 display13_shutdown display13_wake_notifications released_physical_admission released_topology
-accelerator_resources display13_power_dispatch tgl_recovery test_runner_contract
+accelerator_resources display13_power_dispatch tgl_recovery test_runner_contract adls_combo_init
 """.split()
 FAMILIES = {'BigSur':'bigsur', 'Monterey':'monterey', 'Ventura':'ventura',
             'Sonoma':'sonoma', 'Sequoia':'sequoia', 'Tahoe':'tahoe'}
@@ -50,7 +50,7 @@ framebuffer_common tgl_hdmi_wiring framebuffer_donor_runtime display13_training_
 display13_tc_native display13_ddc tgl_power_fuses display13_aux display13_sst
 display13_combo_clock adls_panel_pwm display13_panel_runtime tgl_panel_timing
 tgl_agdc_port_status tgl_tc_native tgl_tc_mode tgl_mode_native tgl_panel_depth_route tgl_retained_depth tgl_boot_depth
-adls_donor adls_clock_native dp_training_interval tgl_display_retention""".split()
+adls_donor adls_clock_native adls_voltage_native dp_training_interval tgl_display_retention""".split()
 ACCELERATOR_TESTS = """xelp_video_irq adlp_video_route tgl_ccs tgl_completion_cache tgl_cps_color_pipe tgl_ff_dop
 tgl_ff_mode tgl_object_preemption tgl_object_selector tgl_render_flush
 dsi_backing_adapter dsi_backing_native tgl_rpcs_native small_gt_urb
